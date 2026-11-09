@@ -100,8 +100,10 @@ class Store:
                 Body=json.dumps(payload).encode("utf-8"),
                 ContentType="application/json",
             )
-        except (BotoCoreError, ClientError, Exception):
-            pass
+        except (BotoCoreError, ClientError) as exc:
+            # A storage outage must not break the API: the data stays in memory
+            # and the next successful write saves the complete state again.
+            app.logger.warning("Could not save state to S3: %s", exc)
 
     def load_from_s3(self) -> None:
         """Load persisted state from the S3/R2 bucket on startup if available."""
@@ -119,8 +121,10 @@ class Store:
                 int(k): v for k, v in data.get("products", {}).items()
             }
             self.movements = list(data.get("movements", []))
-        except (BotoCoreError, ClientError, Exception):
-            pass
+        except (BotoCoreError, ClientError, ValueError, TypeError, AttributeError) as exc:
+            # Missing object (first start) or unreadable content: start empty.
+            app.logger.warning("Could not load state from S3, starting empty: %s", exc)
+            self._init_memory()
 
     def reset(self) -> None:
         """Clear all data in memory and sync empty state to S3 if configured."""
