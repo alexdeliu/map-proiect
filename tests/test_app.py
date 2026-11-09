@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import pytest
+from botocore.exceptions import ClientError
 
 from src.app import APP_NAME, app, store
 
@@ -198,6 +199,70 @@ def test_rejects_movement_for_nonexistent_product_with_404(client):
     assert res.get_json()["error"] == "not_found"
 
 
+# --- Boundary values and additional validation rules ---
+
+def test_accepts_code_with_exactly_max_length(client):
+    res = client.post("/products", json={"code": "X" * 20, "name": "Test", "initial_stock": 0})
+
+    assert res.status_code == 201
+    assert res.get_json()["current_stock"] == 0
+
+
+def test_rejects_empty_code_with_400(client):
+    res = client.post("/products", json={"code": "", "name": "Test", "initial_stock": 5})
+
+    assert res.status_code == 400
+    assert res.get_json()["error"] == "validation"
+
+
+def test_rejects_boolean_values_used_as_integers(client):
+    bool_stock = client.post("/products", json={"code": "B-01", "name": "Test", "initial_stock": True})
+    assert bool_stock.status_code == 400
+
+    client.post("/products", json={"code": "B-02", "name": "Test", "initial_stock": 5})
+    bool_qty = client.post("/movements", json={"product_id": 1, "type": "in", "quantity": True})
+    assert bool_qty.status_code == 400
+    assert bool_qty.get_json()["error"] == "validation"
+
+
+def test_rejects_body_that_is_not_a_json_object(client):
+    no_json = client.post("/products", data="not json", content_type="text/plain")
+    assert no_json.status_code == 400
+    assert no_json.get_json()["error"] == "validation"
+
+    json_list = client.post("/movements", json=[1, 2, 3])
+    assert json_list.status_code == 400
+    assert json_list.get_json()["error"] == "validation"
+
+
+def test_explicit_threshold_is_kept_and_filter_false_lists_all(client):
+    client.post("/products", json={"code": "T-01", "name": "Test", "initial_stock": 3, "min_threshold": 2})
+    client.post("/products", json={"code": "T-02", "name": "Test", "initial_stock": 3, "min_threshold": 4})
+
+    assert client.get("/products/1").get_json()["min_threshold"] == 2
+    below = client.get("/products?below_threshold=true").get_json()
+    assert [p["code"] for p in below] == ["T-02"]
+    assert len(client.get("/products?below_threshold=false").get_json()) == 2
+
+
+def test_out_movement_can_empty_stock_exactly_to_zero(client):
+    client.post("/products", json={"code": "Z-01", "name": "Test", "initial_stock": 7})
+    res = client.post("/movements", json={"product_id": 1, "type": "out", "quantity": 7})
+
+    assert res.status_code == 201
+    assert res.get_json() == {"id": 1, "product_id": 1, "type": "out", "quantity": 7}
+    assert client.get("/products/1").get_json()["current_stock"] == 0
+
+
+def test_ids_restart_from_one_after_reset(client):
+    client.post("/products", json={"code": "R-01", "name": "Test", "initial_stock": 1})
+    client.post("/products", json={"code": "R-02", "name": "Test", "initial_stock": 1})
+    client.post("/reset")
+
+    res = client.post("/products", json={"code": "R-03", "name": "Test", "initial_stock": 1})
+    assert res.get_json()["id"] == 1
+
+
 # --- Tests for Optional Extensions (/admin/stats and S3/R2 Persistence) ---
 
 def test_admin_stats_rejects_missing_or_wrong_credentials_with_401(client, monkeypatch):
@@ -264,3 +329,20 @@ def test_s3_persistence_save_and_load_roundtrip(client, monkeypatch):
     reloaded = client.get("/products/1")
     assert reloaded.status_code == 200
     assert reloaded.get_json()["current_stock"] == 14
+
+def test_s3_load_failure_starts_with_empty_state(monkeypatch):
+    class FailingS3Client:
+        def get_object(self, Bucket, Key):
+            raise ClientError({"Error": {"Code": "NoSuchKey", "Message": "missing"}}, "GetObject")
+
+    monkeypatch.setenv("S3_ENDPOINT", "https://example.r2.cloudflarestorage.com")
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
+    monkeypatch.setenv("S3_ACCESS_KEY", "test-key")
+    monkeypatch.setenv("S3_SECRET_KEY", "test-secret")
+    monkeypatch.setattr(store, "_create_s3_client", lambda cfg: FailingS3Client())
+
+    store.products[1] = {"id": 1}
+    store.load_from_s3()
+
+    assert store.products == {}
+    assert store.next_id == 1
