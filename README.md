@@ -16,7 +16,10 @@ O aplicatie web care gestioneaza un depozit de produse. Tine evidenta stocului c
 
 ## Tehnologii
 
-Python 3.13 cu Flask
+- **Limbaj:** Python 3.13
+- **Framework web:** Flask 3.1.0, servit de Gunicorn 23.0.0
+- **Persistenta (extensie):** Boto3 1.35.90, client S3 pentru Cloudflare R2
+- **Testare:** pytest si pytest-cov
 
 ## Rulare
 
@@ -54,6 +57,43 @@ python -m pytest --cov=src
 | `/movements` | POST | Inregistreaza o miscare de stoc in sau out |
 | `/stats` | GET | Ofera statistici despre stocul total si produsele sub prag |
 | `/admin/stats` | GET | Statistici globale protejate prin autentificare HTTP Basic |
+
+## Extensii implementate
+
+Ambele extensii optionale sunt implementate si se activeaza prin variabile de mediu. Credentialele nu se scriu niciodata in cod sau in repository.
+
+**Persistenta in Cloudflare R2** (orice serviciu compatibil S3). Starea completa se salveaza ca obiect JSON `inventory_state.json` dupa fiecare modificare si se reciteste la pornirea containerului.
+
+| Variabila | Continut |
+|---|---|
+| `S3_ENDPOINT` | adresa serviciului, de exemplu `https://<cont>.r2.cloudflarestorage.com` |
+| `S3_BUCKET` | numele bucket-ului |
+| `S3_ACCESS_KEY` | cheia de acces |
+| `S3_SECRET_KEY` | cheia secreta |
+
+**Ruta administrativa `/admin/stats`**, protejata prin HTTP Basic. Fara credentiale sau cu credentiale gresite raspunde `401` cu `{"error": "unauthorized", ...}`.
+
+| Variabila | Continut |
+|---|---|
+| `ADMIN_USER` | numele de utilizator |
+| `ADMIN_PASSWORD` | parola |
+
+Exemplu de rulare cu ambele extensii active:
+
+```
+docker run -d -p 8080:8080 --env-file .env map-proiect
+curl -u admin:parola http://localhost:8080/admin/stats
+```
+
+Fisierul `.env` este exclus prin `.gitignore`.
+
 ## Decizii de implementare
 
-Pentru moment, datele sunt stocate in memorie folosind dictionare si liste in Python. Stocul curent nu este o valoare salvata, ci este calculat dinamic la fiecare interogare pe baza istoricului de miscari.
+- Datele sunt tinute in memorie in clasa `Store`: produsele intr-un dictionar indexat dupa `id`, miscarile intr-o lista in ordinea inregistrarii.
+- Stocul curent nu este o valoare salvata, ci este calculat la fiecare interogare (`calculate_current_stock`) din stocul initial si istoricul miscarilor.
+- Un produs este sub prag doar daca `current_stock < min_threshold` (strict mai mic); pragul implicit este P = 15.
+- Gunicorn ruleaza cu un singur worker, pentru ca starea traieste in memoria unui singur proces.
+
+## Lucrarea scrisa
+
+Lucrarea se afla in [`docs/lucrare.docx`](docs/lucrare.docx).
