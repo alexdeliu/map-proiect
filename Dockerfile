@@ -26,4 +26,5 @@ COPY src/ ./src/
 RUN useradd --uid 10001 --create-home app
 USER app
 EXPOSE 8080
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "src.app:app"]
+# A single worker process: the data lives in the memory of this process.
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "src.app:app"]
