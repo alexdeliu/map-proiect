@@ -14,11 +14,11 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r requirements.txt pytest pytest-cov
-      - run: mkdir -p coverage && python -m pytest --cov=src --cov-report=xml:coverage/coverage.xml
+      - run: mkdir -p coverage && python -m pytest --cov=src --cov-report=term --cov-report=xml:coverage/coverage.xml
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:
-          name: coverage
+          name: acoperire
           path: coverage/
           if-no-files-found: warn
 
